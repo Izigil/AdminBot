@@ -16,7 +16,7 @@ import json
 # Эти значения ты впишешь в настройках Bothost (Environment Variables)
 BOT_TOKEN = os.getenv("BOT_TOKEN") 
 TEAMO_API_KEY = os.getenv("TEAMO_API_KEY")
-MODEL_NAME = "deepseek-v4.1 flash-free" 
+MODEL_NAME = "deepseek-flash-free" 
 
 # Проверка, что ключи на месте
 if not BOT_TOKEN or not TEAMO_API_KEY:
