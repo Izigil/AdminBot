@@ -30,10 +30,10 @@ logging.basicConfig(level=logging.INFO)
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
 
-client = AsyncOpenAI(
-    base_url="https://api.teamorouter.com/v1",
-    api_key=TEAMO_API_KEY,
-)
+curl https://api.teamorouter.com/v1/chat/completions \
+  -H "Authorization: Bearer <TEAMOROUTER_API_KEY>" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"deepseek-flash-1017","messages":[{"role":"user","content":"Hello"}]}'
 
 user_histories = {}
 
