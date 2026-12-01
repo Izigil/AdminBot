@@ -186,7 +186,7 @@ async def handle_photo(message: Message):
     }
     
     async with httpx.AsyncClient() as client_http:
-        try:
+    try:
         # Используем text_client, который уже настроен на правильный URL
         response = await text_client.chat.completions.create(
             model=TEXT_MODEL,
