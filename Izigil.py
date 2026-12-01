@@ -187,21 +187,25 @@ async def handle_photo(message: Message):
     
     async with httpx.AsyncClient() as client_http:
         try:
-            response = await client_http.post(
-                "https://api.teamorouter.com/v1/chat/completions",
-                headers=headers,
-                json=payload,
-                timeout=60.0
-            )
-            
-            if response.status_code == 200:
-                data = response.json()
-                await message.answer(data['choices'][0]['message']['content'])
-            else:
-                await message.answer(f"Бля, фото не прошло. Код: {response.status_code}. Ответ: {response.text}")
-                
-        except Exception as e:
-            await message.answer(f"Бля, ошибка с фото: {e}")
+        # Используем text_client, который уже настроен на правильный URL
+        response = await text_client.chat.completions.create(
+            model=TEXT_MODEL,
+            messages=[
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "Опиши это фото по-пацански, с матом."},
+                        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{image_b64}"}}
+                    ]
+                }
+            ],
+            timeout=60.0 # Даем серверу время подумать
+        )
+        await message.answer(response.choices[0].message.content)
+    except Exception as e:
+        # Если ошибка, выводим её полностью, чтобы понять причину
+        error_text = str(e)
+        await message.answer(f"Бля, фото не прошло. Причина: {error_text[:500]}")
 
 # ==========================================
 # ЗАПУСК
