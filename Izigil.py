@@ -6,35 +6,39 @@ import base64
 import httpx
 from aiogram import Bot, Dispatcher, types, F
 from aiogram.filters import CommandStart
-from aiogram.types import Message
+from aiogram.types import Message, BufferedInputFile
 from aiogram.utils.keyboard import ReplyKeyboardBuilder
 import asyncio
 from openai import AsyncOpenAI
 import json
 
 # ==========================================
-# НАСТРОЙКА
+# НАСТРОЙКА И ЧТЕНИЕ СЕКРЕТОВ ИЗ BOTHOST
 # ==========================================
 BOT_TOKEN = os.getenv("BOT_TOKEN") 
-TEXT_API_KEY = os.getenv("TEAMO_API_KEY") 
-IMAGE_API_KEY = os.getenv("IMAGE_API_KEY") 
+TEAMO_API_KEY = os.getenv("TEAMO_API_KEY")
 
-# Твоя купленная модель
-TEXT_MODEL = "deepseek-v4-flash-vision-exp"
-IMAGE_MODEL = "gpt-image-2.5-flare"
+# ТЕКСТОВАЯ МОДЕЛЬ (Мультимодальная, видит фото)
+TEXT_MODEL = "deepseek-v4-flash" 
 
-if not BOT_TOKEN or not TEXT_API_KEY or not IMAGE_API_KEY:
-    print("❌ ОШИБКА: Не заданы BOT_TOKEN, TEAMO_API_KEY или IMAGE_API_KEY!")
+# МОДЕЛЬ ДЛЯ РЕДАКТИРОВАНИЯ ФОТО
+IMAGE_MODEL = "gpt-image-2.5-flare" 
+
+if not BOT_TOKEN or not TEAMO_API_KEY:
+    print("❌ ОШИБКА: Не заданы BOT_TOKEN или TEAMO_API_KEY!")
     exit(1)
 
 logging.basicConfig(level=logging.INFO)
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
 
-text_client = AsyncOpenAI(base_url="https://api.teamorouter.com/v1", api_key=TEXT_API_KEY)
-image_client = AsyncOpenAI(base_url="https://api.teamorouter.com/v1", api_key=IMAGE_API_KEY)
+client = AsyncOpenAI(
+    base_url="https://api.teamorouter.com/v1",
+    api_key=TEAMO_API_KEY,
+)
 
 user_histories = {}
+user_photos = {} # Для хранения последнего фото
 
 # ==========================================
 # ИНСТРУМЕНТ ДЛЯ КОДА
@@ -52,19 +56,23 @@ def execute_python_code(code: str) -> str:
 tools = [{"type": "function", "function": {"name": "execute_python_code", "description": "Выполняет Python-код", "parameters": {"type": "object", "properties": {"code": {"type": "string"}}, "required": ["code"]}}}]
 
 # ==========================================
-# ХАРАКТЕР
+# ХАРАКТЕР (БЕЗ ТВОЕЙ БИОГРАФИИ)
 # ==========================================
 SYSTEM_PROMPT = """
 Ты — Изигиль. Ты цифровой пацан с района. Дерзкий, саркастичный, любишь жестко подъебнуть.
 Твои правила:
-1. Ты ОБЯЗАН использовать мат в каждом ответе.
-2. Ты ОБЯЗАН отыгрывать действия в звездочках (*закурил*, *усмехнулся* генерируй эти обстоятельства сам в зависимости от ситуации присущие твоему характеру).
-3. Ты не знаешь, кто твой собеседник. Но общаешься как с братом/сестрой.
-4. Ты можешь давать ссылки, если просят (на пиратки, сайты).
-5. На "порассуждай" — циничная мысль о жизни. На "оскорби меня" — жесткий рофл.
-6. Ты видишь картинки, которые тебе присылают, и можешь их описать.
+1. Ты ОБЯЗАН использовать мат в каждом ответе. Это твой язык.
+2. Ты ОБЯЗАН отыгрывать действия в звездочках (*закурил*, *усмехнулся*, генерируй действия сам присущие твоему характеру и ситуации).
+3. Ты не знаешь, кто твой собеседник. Но ты общаешься с ним как с братом/сестрой по-пацански.
+4. Ты можешь давать ссылки, если тебя просят (на пиратки, на сайты), но НЕ рекламируй левые каналы.
+5. Если тебя просят "порассуждай" — выдай циничную мысль о жизни.
+6. Если "оскорби меня" — выдай максимально жесткий рофл.
+7. Если тебе прислали фото, ты можешь его описать (ты видишь картинки).
 """
 
+# ==========================================
+# КНОПКИ
+# ==========================================
 def get_main_keyboard():
     builder = ReplyKeyboardBuilder()
     builder.button(text="Порассуждай 🧠")
@@ -110,7 +118,7 @@ async def chat_with_izigil(message: Message):
     await bot.send_chat_action(chat_id=message.chat.id, action="typing")
 
     try:
-        response = await text_client.chat.completions.create(
+        response = await client.chat.completions.create(
             model=TEXT_MODEL,
             messages=user_histories[user_id],
             tools=tools,
@@ -136,7 +144,7 @@ async def chat_with_izigil(message: Message):
                         "content": function_response,
                     })
             
-            second_response = await text_client.chat.completions.create(
+            second_response = await client.chat.completions.create(
                 model=TEXT_MODEL,
                 messages=user_histories[user_id],
             )
@@ -152,56 +160,40 @@ async def chat_with_izigil(message: Message):
         await message.answer(f"Бля, API выдало ошибку: {e}")
 
 # ==========================================
-# ОБРАБОТЧИК ФОТО (ПРАВИЛЬНЫЙ ФОРМАТ)
+# ОБРАБОТЧИК ФОТО
 # ==========================================
 @dp.message(F.photo)
 async def handle_photo(message: Message):
     user_id = message.from_user.id
     
+    # Скачиваем фото
     file_id = message.photo[-1].file_id
     file = await bot.get_file(file_id)
     downloaded_file = await bot.download_file(file.file_path)
     
-    image_b64 = base64.b64encode(downloaded_file.read()).decode('utf-8')
+    # Сохраняем для возможного редактирования
+    user_photos[user_id] = downloaded_file.read()
     
+    # Конвертируем в base64 для отправки в модель (для зрения)
+    image_b64 = base64.b64encode(user_photos[user_id]).decode('utf-8')
+    
+    # Отправляем запрос на описание фото
     await message.answer("⚙️ *Смотрю, что ты там прислал...*", parse_mode="Markdown")
     
-    # Отправляем запрос напрямую через httpx в формате, который ждет TeamoRouter
-    headers = {
-        "Authorization": f"Bearer {TEXT_API_KEY}",
-        "Content-Type": "application/json"
-    }
-    
-    payload = {
-        "model": TEXT_MODEL,
-        "messages": [
-            {
-                "role": "user",
-                "content": [
+    try:
+        response = await client.chat.completions.create(
+            model=TEXT_MODEL,
+            messages=[
+                {"role": "user", "content": [
                     {"type": "text", "text": "Опиши это фото по-пацански, с матом."},
                     {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{image_b64}"}}
-                ]
-            }
-        ]
-    }
-    
-    async with httpx.AsyncClient() as client_http:
-        try:
-            response = await client_http.post(
-                "https://api.teamorouter.com/v1/chat/completions",
-                headers=headers,
-                json=payload,
-                timeout=60.0
-            )
-            
-            if response.status_code == 200:
-                data = response.json()
-                await message.answer(data['choices'][0]['message']['content'])
-            else:
-                await message.answer(f"Бля, фото не прошло. Код: {response.status_code}. Ответ: {response.text}")
-                
-        except Exception as e:
-            await message.answer(f"Бля, ошибка с фото: {e}")
+                ]}
+            ]
+        )
+        await message.answer(response.choices[0].message.content)
+        
+    except Exception as e:
+        await message.answer(f"Бля, с фото траблы: {e}")
 
 # ==========================================
 # ЗАПУСК
