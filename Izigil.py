@@ -19,7 +19,7 @@ BOT_TOKEN = os.getenv("BOT_TOKEN")
 TEAMO_API_KEY = os.getenv("TEAMO_API_KEY")
 
 # ТЕКСТОВАЯ МОДЕЛЬ (Мультимодальная, видит фото)
-TEXT_MODEL = "deepseek-v4-flash-vision-exp" 
+TEXT_MODEL = "deepseek-flash" 
 
 # МОДЕЛЬ ДЛЯ РЕДАКТИРОВАНИЯ ФОТО
 IMAGE_MODEL = "gpt-image-2.5-flare" 
