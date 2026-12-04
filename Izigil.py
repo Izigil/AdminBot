@@ -18,12 +18,12 @@ BOT_TOKEN = os.getenv("BOT_TOKEN")
 TEXT_API_KEY = os.getenv("TEAMO_API_KEY") 
 IMAGE_API_KEY = os.getenv("IMAGE_API_KEY") 
 
-# Меняем текстовую модель на GLM (поддерживает картинки)
+# Модели
 TEXT_MODEL = "glm-5.3-flash"
 IMAGE_MODEL = "gpt-image-2.5-flare"
 
 if not BOT_TOKEN or not TEXT_API_KEY or not IMAGE_API_KEY:
-    print("❌ ОШИБКА: Не заданы BOT_TOKEN, TEAMO_API_KEY или IMAGE_API_KEY!")
+    print("❌ ОШИБКА: Не заданы ключи!")
     exit(1)
 
 logging.basicConfig(level=logging.INFO)
@@ -151,7 +151,7 @@ async def chat_with_izigil(message: Message):
         await message.answer(f"Бля, API выдало ошибку: {e}")
 
 # ==========================================
-# ОБРАБОТЧИК ФОТО (Через GLM)
+# ОБРАБОТЧИК ФОТО (С ЗАПОМИНАНИЕМ)
 # ==========================================
 @dp.message(F.photo)
 async def handle_photo(message: Message):
@@ -165,8 +165,12 @@ async def handle_photo(message: Message):
     
     await message.answer("⚙️ *Смотрю, что ты там прислал...*", parse_mode="Markdown")
     
+    # Инициализируем историю, если её нет
+    if user_id not in user_histories:
+        user_histories[user_id] = [{"role": "system", "content": SYSTEM_PROMPT}]
+    
     try:
-        # Отправляем фото через text_client (GLM поддерживает Vision)
+        # Отправляем фото в модель
         response = await text_client.chat.completions.create(
             model=TEXT_MODEL,
             messages=[
@@ -180,9 +184,17 @@ async def handle_photo(message: Message):
             ],
             timeout=60.0
         )
-        await message.answer(response.choices[0].message.content)
+        
+        bot_reply = response.choices[0].message.content
+        
+        # ВАЖНО: Сохраняем в историю, что было фото и как он на него ответил
+        # Теперь он будет помнить, что ты скидывал картинку
+        user_histories[user_id].append({"role": "user", "content": "[Пользователь прислал фотографию]"})
+        user_histories[user_id].append({"role": "assistant", "content": bot_reply})
+        
+        await message.answer(bot_reply)
+        
     except Exception as e:
-        # Выводим полную ошибку, чтобы понять, если что-то не так с ключом или форматом
         error_text = str(e)
         await message.answer(f"Бля, фото не прошло. Причина: {error_text[:500]}")
 
@@ -190,7 +202,7 @@ async def handle_photo(message: Message):
 # ЗАПУСК
 # ==========================================
 async def main():
-    print("Изигиль (с GLM и фото) запущен...")
+    print("Изигиль (с памятью о фото) запущен...")
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
