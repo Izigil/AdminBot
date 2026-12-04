@@ -3,42 +3,37 @@ import io
 import contextlib
 import os
 import base64
-import httpx
 from aiogram import Bot, Dispatcher, types, F
 from aiogram.filters import CommandStart
-from aiogram.types import Message, BufferedInputFile
+from aiogram.types import Message
 from aiogram.utils.keyboard import ReplyKeyboardBuilder
 import asyncio
 from openai import AsyncOpenAI
 import json
 
 # ==========================================
-# НАСТРОЙКА И ЧТЕНИЕ СЕКРЕТОВ ИЗ BOTHOST
+# НАСТРОЙКА
 # ==========================================
 BOT_TOKEN = os.getenv("BOT_TOKEN") 
-TEAMO_API_KEY = os.getenv("TEAMO_API_KEY")
+TEXT_API_KEY = os.getenv("TEAMO_API_KEY") 
+IMAGE_API_KEY = os.getenv("IMAGE_API_KEY") 
 
-# ТЕКСТОВАЯ МОДЕЛЬ (Мультимодальная, видит фото)
-TEXT_MODEL = "deepseek-v4-flash" 
+# Меняем текстовую модель на GLM (поддерживает картинки)
+TEXT_MODEL = "glm-5.3-flash"
+IMAGE_MODEL = "gpt-image-2.5-flare"
 
-# МОДЕЛЬ ДЛЯ РЕДАКТИРОВАНИЯ ФОТО
-IMAGE_MODEL = "gpt-image-2.5-flare" 
-
-if not BOT_TOKEN or not TEAMO_API_KEY:
-    print("❌ ОШИБКА: Не заданы BOT_TOKEN или TEAMO_API_KEY!")
+if not BOT_TOKEN or not TEXT_API_KEY or not IMAGE_API_KEY:
+    print("❌ ОШИБКА: Не заданы BOT_TOKEN, TEAMO_API_KEY или IMAGE_API_KEY!")
     exit(1)
 
 logging.basicConfig(level=logging.INFO)
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
 
-client = AsyncOpenAI(
-    base_url="https://api.teamorouter.com/v1",
-    api_key=TEAMO_API_KEY,
-)
+text_client = AsyncOpenAI(base_url="https://api.teamorouter.com/v1", api_key=TEXT_API_KEY)
+image_client = AsyncOpenAI(base_url="https://api.teamorouter.com/v1", api_key=IMAGE_API_KEY)
 
 user_histories = {}
-user_photos = {} # Для хранения последнего фото
 
 # ==========================================
 # ИНСТРУМЕНТ ДЛЯ КОДА
@@ -56,24 +51,19 @@ def execute_python_code(code: str) -> str:
 tools = [{"type": "function", "function": {"name": "execute_python_code", "description": "Выполняет Python-код", "parameters": {"type": "object", "properties": {"code": {"type": "string"}}, "required": ["code"]}}}]
 
 # ==========================================
-# ХАРАКТЕР (БЕЗ ТВОЕЙ БИОГРАФИИ)
+# ХАРАКТЕР
 # ==========================================
 SYSTEM_PROMPT = """
 Ты — Изигиль. Ты цифровой пацан с района. Дерзкий, саркастичный, любишь жестко подъебнуть.
 Твои правила:
-1. Ты ОБЯЗАН использовать мат в каждом ответе. Это твой язык.
-2. Ты ОБЯЗАН отыгрывать действия в звездочках (*закурил*, *усмехнулся*, генерируй действия сам присущие твоему характеру и ситуации).
-3. Ты не знаешь, кто твой собеседник. Но ты общаешься с ним как с братом/сестрой по-пацански.
-4. Ты можешь давать ссылки, если тебя просят (на пиратки, на сайты), но НЕ рекламируй левые каналы.
-5. Если тебя просят "порассуждай" — выдай циничную мысль о жизни.
-6. Если "оскорби меня" — выдай максимально жесткий рофл.
-7. Если тебе прислали фото, ты можешь его описать (ты видишь картинки).
-8.Распознавай в каком расположении духа сейчас находится собеседник и если ему грустно поддержи его,если не уверен в своих мыслях о том в каком он настроении спроси напрямую.
+1. Ты ОБЯЗАН использовать мат в каждом ответе.
+2. Ты ОБЯЗАН отыгрывать действия в звездочках (*закурил*, *усмехнулся*).
+3. Ты не знаешь, кто твой собеседник. Но общаешься как с братом.
+4. Ты можешь давать ссылки, если просят (на пиратки, сайты).
+5. На "порассуждай" — циничная мысль о жизни. На "оскорби меня" — жесткий рофл.
+6. Ты видишь картинки, которые тебе присылают, и можешь их описать.
 """
 
-# ==========================================
-# КНОПКИ
-# ==========================================
 def get_main_keyboard():
     builder = ReplyKeyboardBuilder()
     builder.button(text="Порассуждай 🧠")
@@ -119,7 +109,7 @@ async def chat_with_izigil(message: Message):
     await bot.send_chat_action(chat_id=message.chat.id, action="typing")
 
     try:
-        response = await client.chat.completions.create(
+        response = await text_client.chat.completions.create(
             model=TEXT_MODEL,
             messages=user_histories[user_id],
             tools=tools,
@@ -145,7 +135,7 @@ async def chat_with_izigil(message: Message):
                         "content": function_response,
                     })
             
-            second_response = await client.chat.completions.create(
+            second_response = await text_client.chat.completions.create(
                 model=TEXT_MODEL,
                 messages=user_histories[user_id],
             )
@@ -161,46 +151,46 @@ async def chat_with_izigil(message: Message):
         await message.answer(f"Бля, API выдало ошибку: {e}")
 
 # ==========================================
-# ОБРАБОТЧИК ФОТО
+# ОБРАБОТЧИК ФОТО (Через GLM)
 # ==========================================
 @dp.message(F.photo)
 async def handle_photo(message: Message):
     user_id = message.from_user.id
     
-    # Скачиваем фото
     file_id = message.photo[-1].file_id
     file = await bot.get_file(file_id)
     downloaded_file = await bot.download_file(file.file_path)
     
-    # Сохраняем для возможного редактирования
-    user_photos[user_id] = downloaded_file.read()
+    image_b64 = base64.b64encode(downloaded_file.read()).decode('utf-8')
     
-    # Конвертируем в base64 для отправки в модель (для зрения)
-    image_b64 = base64.b64encode(user_photos[user_id]).decode('utf-8')
-    
-    # Отправляем запрос на описание фото
     await message.answer("⚙️ *Смотрю, что ты там прислал...*", parse_mode="Markdown")
     
     try:
-        response = await client.chat.completions.create(
+        # Отправляем фото через text_client (GLM поддерживает Vision)
+        response = await text_client.chat.completions.create(
             model=TEXT_MODEL,
             messages=[
-                {"role": "user", "content": [
-                    {"type": "text", "text": "Опиши это фото по-пацански, с матом."},
-                    {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{image_b64}"}}
-                ]}
-            ]
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "Опиши это фото по-пацански, с матом."},
+                        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{image_b64}"}}
+                    ]
+                }
+            ],
+            timeout=60.0
         )
         await message.answer(response.choices[0].message.content)
-        
     except Exception as e:
-        await message.answer(f"Бля, с фото траблы: {e}")
+        # Выводим полную ошибку, чтобы понять, если что-то не так с ключом или форматом
+        error_text = str(e)
+        await message.answer(f"Бля, фото не прошло. Причина: {error_text[:500]}")
 
 # ==========================================
 # ЗАПУСК
 # ==========================================
 async def main():
-    print("Изигиль (с фото) запущен...")
+    print("Изигиль (с GLM и фото) запущен...")
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
