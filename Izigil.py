@@ -18,7 +18,7 @@ import json
 # ==========================================
 BOT_TOKEN = os.getenv("BOT_TOKEN") 
 TEXT_API_KEY = os.getenv("TEAMO_API_KEY") 
-ADMIN_ID = 123456789  # <--- ВСТАВЬ СВОЙ ID (цифрами, без кавычек)
+ADMIN_ID = 6546791220  # <--- ВСТАВЬ СВОЙ ID (цифрами, без кавычек)
 
 TEXT_MODEL = "glm-5.3-flash"
 SUB_PRICE = 150  # Цена в звёздах
