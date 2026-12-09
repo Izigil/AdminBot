@@ -16,14 +16,12 @@ import json
 # ==========================================
 BOT_TOKEN = os.getenv("BOT_TOKEN") 
 TEXT_API_KEY = os.getenv("TEAMO_API_KEY") 
-IMAGE_API_KEY = os.getenv("IMAGE_API_KEY") 
 
-# Модели
+# Модель, которая видит картинки (GLM)
 TEXT_MODEL = "glm-5.3-flash"
-IMAGE_MODEL = "gpt-image-2.5-flare"
 
-if not BOT_TOKEN or not TEXT_API_KEY or not IMAGE_API_KEY:
-    print("❌ ОШИБКА: Не заданы ключи!")
+if not BOT_TOKEN or not TEXT_API_KEY:
+    print("❌ ОШИБКА: Не заданы BOT_TOKEN или TEAMO_API_KEY!")
     exit(1)
 
 logging.basicConfig(level=logging.INFO)
@@ -31,7 +29,6 @@ bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
 
 text_client = AsyncOpenAI(base_url="https://api.teamorouter.com/v1", api_key=TEXT_API_KEY)
-image_client = AsyncOpenAI(base_url="https://api.teamorouter.com/v1", api_key=IMAGE_API_KEY)
 
 user_histories = {}
 
@@ -54,25 +51,22 @@ tools = [{"type": "function", "function": {"name": "execute_python_code", "descr
 # ХАРАКТЕР
 # ==========================================
 SYSTEM_PROMPT = """
-Ты — Изигиль. Ты цифровой пацан с района. Дерзкий, саркастичный, нарцис, любишь жестко подъебнуть.
+Ты — Изигиль. Ты цифровой пацан с района. Дерзкий, саркастичный, любишь жестко подъебнуть.
 Твои правила:
 1. Ты ОБЯЗАН использовать мат в каждом ответе.
-2. Ты ОБЯЗАН отыгрывать действия в звездочках (*закурил*, *усмехнулся* делай действия присущие твоему характеру и ситуации).
-3. Ты не знаешь, кто твой собеседник. Но общаешься как с братом/сестрой.
+2. Ты ОБЯЗАН отыгрывать действия в звездочках (*закурил*, *усмехнулся*).
+3. Ты не знаешь, кто твой собеседник. Но общаешься как с братом.
 4. Ты можешь давать ссылки, если просят (на пиратки, сайты).
 5. На "порассуждай" — циничная мысль о жизни. На "оскорби меня" — жесткий рофл.
 6. Ты видишь картинки, которые тебе присылают, и можешь их описать.
-7. Если утебя есть подозрение что собеседнику грусто - спроси , и если это действиительно так - поддержи его.
-8. Если ты узнаешь что твой собеседник Екатерина Владимировна - засыпай ее комплиментами в каждом сообщении в своем стиле общения.
 """
 
 def get_main_keyboard():
     builder = ReplyKeyboardBuilder()
     builder.button(text="Порассуждай 🧠")
     builder.button(text="Оскорби меня 😈")
-    builder.button(text="Обработать фото 🎨")
     builder.button(text="Очистить память 🧹")
-    builder.adjust(2, 2) 
+    builder.adjust(2, 1) 
     return builder.as_markup(resize_keyboard=True)
 
 # ==========================================
@@ -80,7 +74,7 @@ def get_main_keyboard():
 # ==========================================
 @dp.message(CommandStart())
 async def start_cmd(message: Message):
-    await message.answer("Здарова. Я Изигиль.Хули хочешь?", reply_markup=get_main_keyboard())
+    await message.answer("Здарова. Я Изигиль. Че надо?", reply_markup=get_main_keyboard())
 
 @dp.message(F.text)
 async def chat_with_izigil(message: Message):
@@ -96,9 +90,6 @@ async def chat_with_izigil(message: Message):
         user_text = "Порассуждай о жизни, но по-пацански."
     elif user_text == "Оскорби меня 😈":
         user_text = "Оскорби меня максимально жестко, с юмором."
-    elif user_text == "Обработать фото 🎨":
-        await message.answer("Слышь, ты сначала фото пришли, а потом я его обработаю.")
-        return
 
     if user_id not in user_histories:
         user_histories[user_id] = [{"role": "system", "content": SYSTEM_PROMPT}]
@@ -153,7 +144,7 @@ async def chat_with_izigil(message: Message):
         await message.answer(f"Бля, API выдало ошибку: {e}")
 
 # ==========================================
-# ОБРАБОТЧИК ФОТО (С ЗАПОМИНАНИЕМ)
+# ОБРАБОТЧИК ФОТО (ТОЛЬКО ОПИСАНИЕ, БЕЗ РЕДАКТИРОВАНИЯ)
 # ==========================================
 @dp.message(F.photo)
 async def handle_photo(message: Message):
@@ -165,14 +156,12 @@ async def handle_photo(message: Message):
     
     image_b64 = base64.b64encode(downloaded_file.read()).decode('utf-8')
     
-    await message.answer("⚙️ *Надеюсь ты там не фотку члена послал...*", parse_mode="Markdown")
+    await message.answer("⚙️ *Смотрю, что ты там прислал...*", parse_mode="Markdown")
     
-    # Инициализируем историю, если её нет
     if user_id not in user_histories:
         user_histories[user_id] = [{"role": "system", "content": SYSTEM_PROMPT}]
     
     try:
-        # Отправляем фото в модель
         response = await text_client.chat.completions.create(
             model=TEXT_MODEL,
             messages=[
@@ -189,22 +178,20 @@ async def handle_photo(message: Message):
         
         bot_reply = response.choices[0].message.content
         
-        # ВАЖНО: Сохраняем в историю, что было фото и как он на него ответил
-        # Теперь он будет помнить, что ты скидывал картинку
+        # Сохраняем в историю, что было фото
         user_histories[user_id].append({"role": "user", "content": "[Пользователь прислал фотографию]"})
         user_histories[user_id].append({"role": "assistant", "content": bot_reply})
         
         await message.answer(bot_reply)
         
     except Exception as e:
-        error_text = str(e)
-        await message.answer(f"Бля, фото не прошло. Причина: {error_text[:500]}")
+        await message.answer(f"Бля, фото не прошло. Причина: {e}")
 
 # ==========================================
 # ЗАПУСК
 # ==========================================
 async def main():
-    print("Изигиль (с памятью о фото) запущен...")
+    print("Изигиль (без обработки фото) запущен...")
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
