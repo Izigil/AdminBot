@@ -17,7 +17,7 @@ import json
 BOT_TOKEN = os.getenv("BOT_TOKEN") 
 TEXT_API_KEY = os.getenv("TEAMO_API_KEY") 
 
-# Модель, которая видит картинки (GLM)
+# ТА САМАЯ РАБОЧАЯ МОДЕЛЬ
 TEXT_MODEL = "glm-5.3-flash"
 
 if not BOT_TOKEN or not TEXT_API_KEY:
@@ -58,15 +58,17 @@ SYSTEM_PROMPT = """
 3. Ты не знаешь, кто твой собеседник. Но общаешься как с братом.
 4. Ты можешь давать ссылки, если просят (на пиратки, сайты).
 5. На "порассуждай" — циничная мысль о жизни. На "оскорби меня" — жесткий рофл.
-6. Ты видишь картинки, которые тебе присылают, и можешь их описать.
+6. На "дай совет" — выдай житейский, циничный или смешной совет по жизни, как это сделал бы уличный философ.
+7. Ты видишь картинки, которые тебе присылают, и можешь их описать.
 """
 
 def get_main_keyboard():
     builder = ReplyKeyboardBuilder()
     builder.button(text="Порассуждай 🧠")
     builder.button(text="Оскорби меня 😈")
+    builder.button(text="Дай совет 💡")
     builder.button(text="Очистить память 🧹")
-    builder.adjust(2, 1) 
+    builder.adjust(2, 2) 
     return builder.as_markup(resize_keyboard=True)
 
 # ==========================================
@@ -90,6 +92,8 @@ async def chat_with_izigil(message: Message):
         user_text = "Порассуждай о жизни, но по-пацански."
     elif user_text == "Оскорби меня 😈":
         user_text = "Оскорби меня максимально жестко, с юмором."
+    elif user_text == "Дай совет 💡":
+        user_text = "Дай мне житейский совет. Циничный, но мудрый, с матом. Как уличный философ."
 
     if user_id not in user_histories:
         user_histories[user_id] = [{"role": "system", "content": SYSTEM_PROMPT}]
@@ -144,7 +148,7 @@ async def chat_with_izigil(message: Message):
         await message.answer(f"Бля, API выдало ошибку: {e}")
 
 # ==========================================
-# ОБРАБОТЧИК ФОТО (ТОЛЬКО ОПИСАНИЕ, БЕЗ РЕДАКТИРОВАНИЯ)
+# ОБРАБОТЧИК ФОТО (ТОЛЬКО ОПИСАНИЕ)
 # ==========================================
 @dp.message(F.photo)
 async def handle_photo(message: Message):
@@ -178,7 +182,6 @@ async def handle_photo(message: Message):
         
         bot_reply = response.choices[0].message.content
         
-        # Сохраняем в историю, что было фото
         user_histories[user_id].append({"role": "user", "content": "[Пользователь прислал фотографию]"})
         user_histories[user_id].append({"role": "assistant", "content": bot_reply})
         
@@ -191,7 +194,7 @@ async def handle_photo(message: Message):
 # ЗАПУСК
 # ==========================================
 async def main():
-    print("Изигиль (без обработки фото) запущен...")
+    print("Изигиль (на GLM, с кнопкой 'Дай совет') запущен...")
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
