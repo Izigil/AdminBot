@@ -39,7 +39,7 @@ user_histories = {}
 # ==========================================
 # БАЗА ДАННЫХ (SQLite)
 # ==========================================
-DB_NAME = "izigil.db"
+DB_NAME = os.path.join(os.path.dirname(__file__), "izigil.db")
 
 def init_db():
     conn = sqlite3.connect(DB_NAME)
