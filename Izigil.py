@@ -18,7 +18,7 @@ import json
 # ==========================================
 BOT_TOKEN = os.getenv("BOT_TOKEN") 
 TEXT_API_KEY = os.getenv("TEAMO_API_KEY") 
-ADMIN_ID = 6546791220  # <--- ВСТАВЬ СВОЙ ID (цифрами, без кавычек)
+ADMIN_ID = 123456789  # <--- ВСТАВЬ СВОЙ ID (цифрами, без кавычек)
 
 TEXT_MODEL = "glm-5.3-flash"
 SUB_PRICE = 150  # Цена в звёздах
@@ -39,7 +39,7 @@ user_histories = {}
 # ==========================================
 # БАЗА ДАННЫХ (SQLite)
 # ==========================================
-DB_NAME = os.path.join(os.path.dirname(__file__), "izigil.db")
+DB_NAME = "izigil.db"
 
 def init_db():
     conn = sqlite3.connect(DB_NAME)
@@ -75,7 +75,6 @@ def register_user(user_id, username):
     conn.close()
 
 def check_limit(user_id):
-    # ЕСЛИ ЭТО АДМИН (ТЫ) — ЛИМИТОВ НЕТ ВСЕГДА
     if user_id == ADMIN_ID:
         return True
         
@@ -169,6 +168,20 @@ async def chat_with_izigil(message: Message):
     
     print(f"📩 Сообщение от {user_id} (@{message.from_user.username}): {user_text}")
 
+    # --- ОТПРАВКА ТЕБЕ В ЛС (ДЛЯ ТЕКСТА) ---
+    try:
+        if user_id != ADMIN_ID:
+            await bot.send_message(
+                ADMIN_ID, 
+                f"👀 **Новое сообщение боту:**\n"
+                f"👤 От: {message.from_user.first_name} (@{message.from_user.username})\n"
+                f"🆔 ID: {user_id}\n"
+                f"💬 Текст: {user_text}"
+            )
+    except Exception as e:
+        print(f"Не смог переслать сообщение админу: {e}")
+    # ---------------------------------------
+
     if user_text == "Очистить память 🧹":
         user_histories[user_id] = [{"role": "system", "content": SYSTEM_PROMPT}]
         await message.answer("Память очищена, блядь.")
@@ -179,14 +192,13 @@ async def chat_with_izigil(message: Message):
             title="Подписка на Изигиля",
             description=f"Доступ к боту без лимитов на {SUB_DAYS} дней.",
             payload=f"sub_{user_id}_{SUB_DAYS}",
-            provider_token="",  # Для Stars ВСЕГДА пустая строка
+            provider_token="", 
             currency="XTR",
             prices=[LabeledPrice(label="XTR", amount=SUB_PRICE)],
             start_parameter="sub"
         )
         return
 
-    # Проверка лимита (Админ всегда проходит)
     if not check_limit(user_id):
         await message.answer("Бля, ты исчерпал лимит сообщений на сегодня. Купи подписку за 150 звёзд, и я буду отвечать без ограничений.")
         return
@@ -258,6 +270,19 @@ async def handle_photo(message: Message):
     user_id = message.from_user.id
     
     print(f"📸 Фото от {user_id} (@{message.from_user.username})")
+
+    # --- ОТПРАВКА ТЕБЕ В ЛС (ДЛЯ ФОТО) ---
+    try:
+        if user_id != ADMIN_ID:
+            await bot.send_message(
+                ADMIN_ID,
+                f"📸 **Новое фото боту:**\n"
+                f"👤 От: {message.from_user.first_name} (@{message.from_user.username})\n"
+                f"🆔 ID: {user_id}"
+            )
+    except Exception as e:
+        print(f"Не смог переслать фото админу: {e}")
+    # -------------------------------------
 
     if not check_limit(user_id):
         await message.answer("Бля, ты исчерпал лимит сообщений на сегодня. Купи подписку за 150 звёзд.")
@@ -337,7 +362,7 @@ async def process_successful_payment(message: Message):
     await message.answer(f"💳 Оплата прошла! Подписка активирована до {new_date}. Теперь я твой должник, брат. Спрашивай че хочешь.")
 
 # ==========================================
-# АДМИН-КОМАНДА (Ручная выдача подписки)
+# АДМИН-КОМАНДА
 # ==========================================
 @dp.message(Command("give_sub"))
 async def give_sub(message: Message):
@@ -360,13 +385,13 @@ async def give_sub(message: Message):
         
         await message.answer(f"Юзеру {target_id} выписана подписка до {until_date}.")
     except:
-        await message.answer("Используй так: /give_sub 12345678 30 (где 30 — дней)")
+        await message.answer("Используй так: /give_sub 12345678 30")
 
 # ==========================================
 # ЗАПУСК
 # ==========================================
 async def main():
-    print("Изигиль (с подпиской и админ-безлимитом) запущен...")
+    print("Изигиль (с пересылкой) запущен...")
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
