@@ -18,12 +18,12 @@ import json
 # ==========================================
 BOT_TOKEN = os.getenv("BOT_TOKEN") 
 TEXT_API_KEY = os.getenv("TEAMO_API_KEY") 
-ADMIN_ID = 6546791220
+ADMIN_ID = 6546791220  # <--- ТВОЙ ID УЖЕ ВСТАВЛЕН
 
 TEXT_MODEL = "glm-5.3-flash"
 
 if not BOT_TOKEN or not TEXT_API_KEY:
-    print("❌ ОШИБКА: Не заданы ключи!")
+    print("❌ ОШИБКА: Не заданы BOT_TOKEN или TEAMO_API_KEY!")
     exit(1)
 
 logging.basicConfig(level=logging.INFO)
@@ -213,11 +213,30 @@ async def start_cmd(message: Message):
     register_user(message.from_user.id, message.from_user.username or "unknown")
     await message.answer("Здарова. Я Изигиль. Че надо?", reply_markup=get_main_keyboard())
 
+# ВАЖНО: Обработчик админки ставим ПЕРЕД общим обработчиком текста
+@dp.message(Command("admin"))
+async def admin_menu(message: Message):
+    print(f"DEBUG: Пришла команда /admin от ID: {message.from_user.id}, ожидаем: {ADMIN_ID}")
+    
+    if message.from_user.id != ADMIN_ID:
+        await message.answer("Ты не админ.")
+        return
+    
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="👥 Список юзеров", callback_data="admin_list_0")],
+        [InlineKeyboardButton(text="📜 Последние логи", callback_data="admin_logs_0")]
+    ])
+    await message.answer("Здарова, Шеф. Твой пульт:", reply_markup=keyboard)
+
 @dp.message(F.text)
 async def chat_with_izigil(message: Message):
     user_id = message.from_user.id
     user_text = message.text
     
+    # Игнорируем команду /admin, чтобы она не улетала в нейросеть, если не сработал хендлер выше
+    if user_text.startswith("/admin"):
+        return
+
     log_message(user_id, message.from_user.username or "unknown", user_text, "text")
 
     if not check_limit(user_id):
@@ -378,21 +397,8 @@ async def process_successful_payment(message: Message):
     await message.answer(f"💳 Оплата прошла! Подписка до {new_date}.")
 
 # ==========================================
-# АДМИНКА
+# КОЛБЭКИ АДМИНКИ
 # ==========================================
-@dp.message(Command("admin"))
-async def admin_menu(message: Message):
-    print(f"DEBUG: Пришла команда /admin от ID: {message.from_user.id}, а ожидаем: {ADMIN_ID}")
-    
-    if message.from_user.id != ADMIN_ID:
-        await message.answer("Ты не админ.")
-        return
-    
-    keyboard = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="👥 Список юзеров", callback_data="admin_list_0")],
-        [InlineKeyboardButton(text="📜 Последние логи", callback_data="admin_logs_0")]
-    ])
-    await message.answer("Здарова, Шеф. Твой пульт:", reply_markup=keyboard)
 @dp.callback_query(F.data.startswith("admin_logs_"))
 async def show_logs(callback: CallbackQuery):
     page = int(callback.data.split("_")[2])
