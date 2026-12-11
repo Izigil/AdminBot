@@ -4,8 +4,6 @@ import contextlib
 import os
 import base64
 import sqlite3
-import subprocess
-import urllib.request
 from datetime import datetime, timedelta
 from aiogram import Bot, Dispatcher, types, F
 from aiogram.filters import CommandStart, Command
@@ -24,10 +22,6 @@ ADMIN_ID = 123456789  # <--- ВСТАВЬ СВОЙ ID (цифрами, без к
 
 TEXT_MODEL = "glm-5.3-flash"
 
-# Ссылки на голос Дениса
-VOICE_MODEL_URL = "https://huggingface.co/rhasspy/piper-voices/resolve/main/ru/ru_RU/denis/medium/ru_RU-denis-medium.onnx?download=true"
-VOICE_CONFIG_URL = "https://huggingface.co/rhasspy/piper-voices/resolve/main/ru/ru_RU/denis/medium/ru_RU-denis-medium.onnx.json?download=true"
-
 if not BOT_TOKEN or not TEXT_API_KEY:
     print("❌ ОШИБКА: Не заданы BOT_TOKEN или TEAMO_API_KEY!")
     exit(1)
@@ -39,53 +33,8 @@ dp = Dispatcher()
 text_client = AsyncOpenAI(base_url="https://api.teamorouter.com/v1", api_key=TEXT_API_KEY)
 
 user_histories = {}
-user_states = {} # Для хранения состояний (например, ожидание темы для песни)
-voice_mode_users = set() # Сет для юзеров с включенным голосом
-
-# ==========================================
-# АВТОЗАГРУЗКА ГОЛОСА ПРИ СТАРТЕ
-# ==========================================
-def download_voice():
-    os.makedirs("voices", exist_ok=True)
-    if not os.path.exists("voices/ru_RU-denis-medium.onnx"):
-        print("⏳ Скачиваю модель голоса (61 МБ)...")
-        urllib.request.urlretrieve(VOICE_MODEL_URL, "voices/ru_RU-denis-medium.onnx")
-        urllib.request.urlretrieve(VOICE_CONFIG_URL, "voices/ru_RU-denis-medium.onnx.json")
-        print("✅ Голос скачан!")
-    else:
-        print("✅ Голос уже на месте.")
-
-# ==========================================
-# ГЕНЕРАЦИЯ ГОЛОСА (Piper + ffmpeg)
-# ==========================================
-def generate_voice(text):
-    wav_file = "temp_voice.wav"
-    ogg_file = "temp_voice.ogg"
-    
-    # 1. Piper генерирует WAV
-    cmd = [
-        "piper",
-        "--model", "voices/ru_RU-denis-medium.onnx",
-        "--output_file", wav_file
-    ]
-    try:
-        process = subprocess.Popen(cmd, stdin=subprocess.PIPE)
-        process.communicate(input=text.encode('utf-8'))
-    except Exception as e:
-        print(f"Ошибка Piper: {e}")
-        return None
-
-    # 2. ffmpeg конвертирует в OGG (OPUS)
-    cmd_ffmpeg = [
-        "ffmpeg", "-y", "-i", wav_file, "-c:a", "libopus", "-b:a", "32k", ogg_file
-    ]
-    try:
-        subprocess.run(cmd_ffmpeg, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
-    except Exception as e:
-        print(f"Ошибка ffmpeg: {e}")
-        return None
-        
-    return ogg_file
+user_states = {} 
+voice_mode_users = set() 
 
 # ==========================================
 # БАЗА ДАННЫХ (SQLite)
@@ -205,9 +154,8 @@ def get_main_keyboard():
     builder.button(text="Квест 🎲")
     builder.button(text="Помощь 🆘")
     builder.button(text="Подкинуть на пивасик 🍺")
-    builder.button(text="Голос ВКЛ 🔈" if False else "Голос ВЫКЛ 🔇") # По умолчанию выкл
     builder.button(text="Очистить память 🧹")
-    builder.adjust(2, 2, 2, 2, 1) 
+    builder.adjust(2, 2, 2, 2) 
     return builder.as_markup(resize_keyboard=True)
 
 def get_sub_keyboard():
@@ -231,7 +179,7 @@ async def chat_with_izigil(message: Message):
     user_id = message.from_user.id
     user_text = message.text
     
-    # --- ОТПРАВКА ТЕБЕ В ЛС (ВЫШЕ ПРОВЕРКИ ЛИМИТА) ---
+    # --- ОТПРАВКА ТЕБЕ В ЛС ---
     try:
         if user_id != ADMIN_ID:
             await bot.send_message(
@@ -269,15 +217,6 @@ async def chat_with_izigil(message: Message):
                              "Кнопка 'Подкинуть на пивасик 🍺' снимает лимит на 3, 14 или 30 дней.")
         return
 
-    if user_text == "Голос ВКЛ 🔈" or user_text == "Голос ВЫКЛ 🔇":
-        if user_id in voice_mode_users:
-            voice_mode_users.remove(user_id)
-            await message.answer("Голосовой режим ВЫКЛ. Теперь я только пишу.", reply_markup=get_main_keyboard())
-        else:
-            voice_mode_users.add(user_id)
-            await message.answer("Голосовой режим ВКЛ. Теперь я буду басить.", reply_markup=get_main_keyboard())
-        return
-
     if user_text == "Написать текст 🎵":
         user_states[user_id] = "waiting_for_song_topic"
         await message.answer("О чем текст? Какой стиль и настроение? Напиши мне, и я сочиню.")
@@ -287,7 +226,6 @@ async def chat_with_izigil(message: Message):
         user_states[user_id] = "in_quest"
         user_text = "Начни текстовый квест. Придумай сюжет и дай мне выбор действий (1, 2, 3)."
         
-    # Обработка уточнений
     if user_id in user_states and user_states[user_id] == "waiting_for_song_topic":
         user_text = f"Напиши текст песни на тему: {user_text}. Стиль определи сам, по-пацански."
         del user_states[user_id]
@@ -322,16 +260,7 @@ async def chat_with_izigil(message: Message):
         bot_reply = response_message.content
         user_histories[user_id].append({"role": "assistant", "content": bot_reply})
 
-        # Проверка на голосовой режим
-        if user_id in voice_mode_users:
-            voice_file = generate_voice(bot_reply)
-            if voice_file:
-                await message.answer_voice(types.FSInputFile(voice_file))
-                os.remove(voice_file) # Удаляем временный файл
-            else:
-                await message.answer(bot_reply) # Если голос не удался, шлем текст
-        else:
-            await message.answer(bot_reply)
+        await message.answer(bot_reply)
 
     except Exception as e:
         await message.answer(f"Бля, API выдало ошибку: {e}")
@@ -432,3 +361,35 @@ async def process_successful_payment(message: Message):
     
     payload_parts = payment.invoice_payload.split('_')
     days = int(payload_parts[2]) if len(payload_parts) > 2 else 30
+    
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute("SELECT subscription_until FROM users WHERE user_id = ?", (user_id,))
+    result = cursor.fetchone()
+    
+    current_date = datetime.now()
+    if result and result[0]:
+        try:
+            old_date = datetime.strptime(result[0], "%Y-%m-%d")
+            if old_date > current_date:
+                current_date = old_date
+        except:
+            pass
+            
+    new_date = (current_date + timedelta(days=days)).strftime("%Y-%m-%d")
+    
+    cursor.execute("UPDATE users SET subscription_until = ? WHERE user_id = ?", (new_date, user_id))
+    conn.commit()
+    conn.close()
+    
+    await message.answer(f"💳 Оплата прошла! Подписка активирована до {new_date}. Теперь я твой должник, брат. Спрашивай че хочешь.")
+
+# ==========================================
+# ЗАПУСК
+# ==========================================
+async def main():
+    print("Изигиль (без голоса, с фиксами) запущен...")
+    await dp.start_polling(bot)
+
+if __name__ == "__main__":
+    asyncio.run(main())
