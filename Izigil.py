@@ -43,7 +43,6 @@ DB_NAME = "izigil.db"
 def init_db():
     conn = sqlite3.connect(DB_NAME)
     cursor = conn.cursor()
-    # Таблица юзеров
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS users (
             user_id INTEGER PRIMARY KEY,
@@ -54,7 +53,6 @@ def init_db():
             persona TEXT DEFAULT 'izigil'
         )
     ''')
-    # Таблица логов (для записи сообщений)
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS logs (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -156,7 +154,7 @@ PROMPT_IZIGIL = """
 Ты — Изигиль. Ты цифровой пацан с района. Дерзкий, саркастичный, любишь жестко подъебнуть.
 Твои правила:
 1. Ты ОБЯЗАН использовать мат в каждом ответе.
-2. Ты ОБЯЗАН отыгрывать действия в звездочках (*закурил*, *усмехнулся*). Импровизируй, придумывай действия под ситуацию.
+2. Ты ОБЯЗАН отыгрывать действия в звездочках (*закурил*, *усмехнулся*). Импровизируй.
 3. Ты не знаешь, кто твой собеседник. Но общаешься как с братом.
 4. На "порассуждай" — циничная мысль о жизни. На "оскорби меня" — жесткий рофл.
 5. На "дай совет" — житейский, циничный совет с матом.
@@ -220,10 +218,8 @@ async def chat_with_izigil(message: Message):
     user_id = message.from_user.id
     user_text = message.text
     
-    # ЗАПИСЬ В БАЗУ (ВМЕСТО ПЕРЕСЫЛКИ В ЛС)
     log_message(user_id, message.from_user.username or "unknown", user_text, "text")
 
-    # Строгая проверка лимита
     if not check_limit(user_id):
         await message.answer("Бля, ты исчерпал лимит сообщений на сегодня. Купи подписку за 150 звёзд.")
         return 
@@ -261,7 +257,6 @@ async def chat_with_izigil(message: Message):
     elif user_text == "Дай совет 💡":
         user_text = "Дай житейский совет."
 
-    # Определяем личность
     user_info = get_user_info(user_id)
     current_persona = user_info[5] if user_info else 'izigil'
     
@@ -303,7 +298,6 @@ async def chat_with_izigil(message: Message):
 async def handle_photo(message: Message):
     user_id = message.from_user.id
     
-    # ЗАПИСЬ В БАЗУ
     log_message(user_id, message.from_user.username or "unknown", "[Фото]", "photo")
 
     if not check_limit(user_id):
@@ -397,7 +391,6 @@ async def admin_menu(message: Message):
     ])
     await message.answer("Здарова, Шеф. Твой пульт:", reply_markup=keyboard)
 
-# Логи в админке
 @dp.callback_query(F.data.startswith("admin_logs_"))
 async def show_logs(callback: CallbackQuery):
     page = int(callback.data.split("_")[2])
@@ -448,3 +441,82 @@ async def show_users_list(callback: CallbackQuery):
     
     await callback.message.edit_text("Список юзеров:", reply_markup=InlineKeyboardMarkup(inline_keyboard=keyboard))
     await callback.answer()
+
+@dp.callback_query(F.data.startswith("admin_user_"))
+async def manage_user(callback: CallbackQuery):
+    target_id = int(callback.data.split("_")[2])
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM users WHERE user_id = ?", (target_id,))
+    u = cursor.fetchone()
+    conn.close()
+    
+    sub_str = u[4] if u[4] else "Нет"
+    persona_str = "Айза" if u[5] == 'aiza' else "Изигиль"
+    
+    text = f"👤 Юзер: @{u[1]} (ID: {u[0]})\nПодписка: {sub_str}\nЛимит: {u[2]}/10\nЛичность: {persona_str}"
+    
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="➕ Продлить на 30 дней", callback_data=f"admin_add_{target_id}")],
+        [InlineKeyboardButton(text="➖ Забрать доступ", callback_data=f"admin_rem_{target_id}")],
+        [InlineKeyboardButton(text="🎭 Сменить на Айзу", callback_data=f"admin_pers_aiza_{target_id}")],
+        [InlineKeyboardButton(text="🤖 Сменить на Изигиля", callback_data=f"admin_pers_izigil_{target_id}")],
+        [InlineKeyboardButton(text="🔙 Назад", callback_data="admin_list_0")]
+    ])
+    
+    await callback.message.edit_text(text, reply_markup=keyboard)
+    await callback.answer()
+
+@dp.callback_query(F.data.startswith("admin_add_"))
+async def admin_add_sub(callback: CallbackQuery):
+    target_id = int(callback.data.split("_")[2])
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute("SELECT subscription_until FROM users WHERE user_id = ?", (target_id,))
+    res = cursor.fetchone()
+    
+    curr = datetime.now()
+    if res and res[0]:
+        try:
+            old = datetime.strptime(res[0], "%Y-%m-%d")
+            if old > curr: curr = old
+        except: pass
+    
+    new_date = (curr + timedelta(days=30)).strftime("%Y-%m-%d")
+    cursor.execute("UPDATE users SET subscription_until = ? WHERE user_id = ?", (new_date, target_id))
+    conn.commit()
+    conn.close()
+    await callback.answer(f"Выдано до {new_date}")
+
+@dp.callback_query(F.data.startswith("admin_rem_"))
+async def admin_rem_sub(callback: CallbackQuery):
+    target_id = int(callback.data.split("_")[2])
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute("UPDATE users SET subscription_until = NULL, messages_today = 0 WHERE user_id = ?", (target_id,))
+    conn.commit()
+    conn.close()
+    await callback.answer("Доступ забран")
+
+@dp.callback_query(F.data.startswith("admin_pers_"))
+async def admin_change_persona(callback: CallbackQuery):
+    parts = callback.data.split("_")
+    persona = parts[2]
+    target_id = int(parts[3])
+    
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute("UPDATE users SET persona = ? WHERE user_id = ?", (persona, target_id))
+    conn.commit()
+    conn.close()
+    await callback.answer(f"Личность изменена на {persona}")
+
+# ==========================================
+# ЗАПУСК
+# ==========================================
+async def main():
+    print("Изигиль 3.0 (с базой логов) запущен...")
+    await dp.start_polling(bot)
+
+if __name__ == "__main__":
+    asyncio.run(main())
