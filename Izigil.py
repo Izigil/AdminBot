@@ -431,4 +431,4 @@ async def process_successful_payment(message: Message):
     user_id = message.from_user.id
     
     payload_parts = payment.invoice_payload.split('_')
-    days = int(payload_parts[2]) if len(payload_parts) > 2 els
+    days = int(payload_parts[2]) if len(payload_parts) > 2 else 30
