@@ -18,7 +18,7 @@ import json
 # ==========================================
 BOT_TOKEN = os.getenv("BOT_TOKEN") 
 TEXT_API_KEY = os.getenv("TEAMO_API_KEY") 
-ADMIN_ID = 123456789  # <--- ВСТАВЬ СВОЙ ID
+ADMIN_ID = 6546791220  # <--- ВСТАВЬ СВОЙ ID
 
 TEXT_MODEL = "glm-5.3-flash"
 
