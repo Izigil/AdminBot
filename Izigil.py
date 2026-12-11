@@ -382,7 +382,10 @@ async def process_successful_payment(message: Message):
 # ==========================================
 @dp.message(Command("admin"))
 async def admin_menu(message: Message):
+    print(f"DEBUG: Пришла команда /admin от ID: {message.from_user.id}, а ожидаем: {ADMIN_ID}")
+    
     if message.from_user.id != ADMIN_ID:
+        await message.answer("Ты не админ.")
         return
     
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
@@ -390,7 +393,6 @@ async def admin_menu(message: Message):
         [InlineKeyboardButton(text="📜 Последние логи", callback_data="admin_logs_0")]
     ])
     await message.answer("Здарова, Шеф. Твой пульт:", reply_markup=keyboard)
-
 @dp.callback_query(F.data.startswith("admin_logs_"))
 async def show_logs(callback: CallbackQuery):
     page = int(callback.data.split("_")[2])
