@@ -20,7 +20,7 @@ BOT_TOKEN = os.getenv("BOT_TOKEN")
 TEXT_API_KEY = os.getenv("TEAMO_API_KEY") 
 ADMIN_ID = 6546791220  # <--- ТВОЙ ID
 
-TEXT_MODEL = "glm-5.3-flash"
+TEXT_MODEL = "deepseek-flash"
 
 if not BOT_TOKEN or not TEXT_API_KEY:
     print("❌ ОШИБКА: Не заданы BOT_TOKEN или TEAMO_API_KEY!")
@@ -347,44 +347,7 @@ async def chat_with_izigil(message: Message):
 # ==========================================
 # ОБРАБОТЧИК ФОТО
 # ==========================================
-@dp.message(F.photo)
-async def handle_photo(message: Message):
-    user_id = message.from_user.id
-    log_message(user_id, message.from_user.username or "unknown", "[Фото]", "photo")
 
-    user_info = get_user_info(user_id)
-    if user_info and user_info[6] == 1:
-        return # Если забанен, игнор
-
-    if not check_limit(user_id):
-        await message.answer("Бля, лимит исчерпан.")
-        return
-
-    file_id = message.photo[-1].file_id
-    file = await bot.get_file(file_id)
-    downloaded_file = await bot.download_file(file.file_path)
-    image_b64 = base64.b64encode(downloaded_file.read()).decode('utf-8')
-    
-    await message.answer("⚙️ *Смотрю...*", parse_mode="Markdown")
-    
-    current_persona = user_info[5] if user_info else 'izigil'
-    system_prompt = PROMPT_AIZA if current_persona == 'aiza' else PROMPT_IZIGIL
-
-    try:
-        response = await text_client.chat.completions.create(
-            model=TEXT_MODEL,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": [
-                    {"type": "text", "text": "Опиши это фото."},
-                    {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{image_b64}"}}
-                ]}
-            ],
-            timeout=60.0
-        )
-        await message.answer(response.choices[0].message.content)
-    except Exception as e:
-        await message.answer(f"Бля, фото не прошло: {e}")
 
 # ==========================================
 # ОПЛАТА
