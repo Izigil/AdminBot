@@ -18,7 +18,7 @@ import json
 # ==========================================
 BOT_TOKEN = os.getenv("BOT_TOKEN") 
 TEXT_API_KEY = os.getenv("TEAMO_API_KEY") 
-ADMIN_ID = 6546791220  # <--- ТВОЙ ID УЖЕ ВСТАВЛЕН
+ADMIN_ID = 6546791220  # <--- ТВОЙ ID
 
 TEXT_MODEL = "glm-5.3-flash"
 
@@ -50,7 +50,8 @@ def init_db():
             messages_today INTEGER DEFAULT 0,
             last_message_date TEXT,
             subscription_until TEXT,
-            persona TEXT DEFAULT 'izigil'
+            persona TEXT DEFAULT 'izigil',
+            is_banned INTEGER DEFAULT 0
         )
     ''')
     cursor.execute('''
@@ -104,7 +105,11 @@ def check_limit(user_id):
         register_user(user_id, "unknown")
         user = get_user_info(user_id)
         
-    _, _, messages_today, last_date, sub_until, _ = user
+    # 0: user_id, 1: username, 2: messages, 3: last_date, 4: sub_until, 5: persona, 6: is_banned
+    _, _, messages_today, last_date, sub_until, _, is_banned = user
+    
+    if is_banned == 1:
+        return False
     
     if last_date != today:
         conn = sqlite3.connect(DB_NAME)
@@ -184,7 +189,7 @@ PROMPT_AIZA = """
 - Все функции выполняются в твоем стиле. На "порассуждай" — житейская мудрость с колоритом.
 """
 
-def get_main_keyboard():
+def get_main_keyboard(user_id):
     builder = ReplyKeyboardBuilder()
     builder.button(text="Порассуждай 🧠")
     builder.button(text="Оскорби меня 😈")
@@ -194,7 +199,14 @@ def get_main_keyboard():
     builder.button(text="Помощь 🆘")
     builder.button(text="Подкинуть на пивасик 🍺")
     builder.button(text="Очистить память 🧹")
-    builder.adjust(2, 2, 2, 2) 
+    
+    if user_id == ADMIN_ID:
+        builder.button(text="Режим: Изигиль 🤖")
+        builder.button(text="Режим: Айза 👠")
+        builder.adjust(2, 2, 2, 2, 2)
+    else:
+        builder.adjust(2, 2, 2, 2) 
+        
     return builder.as_markup(resize_keyboard=True)
 
 def get_sub_keyboard():
@@ -210,16 +222,18 @@ def get_sub_keyboard():
 # ==========================================
 @dp.message(CommandStart())
 async def start_cmd(message: Message):
-    register_user(message.from_user.id, message.from_user.username or "unknown")
-    await message.answer("Здарова. Я Изигиль. Че надо?", reply_markup=get_main_keyboard())
+    user_id = message.from_user.id
+    
+    user_info = get_user_info(user_id)
+    if user_info and user_info[6] == 1:
+        return # Если забанен, игнорим старт
 
-# ВАЖНО: Обработчик админки ставим ПЕРЕД общим обработчиком текста
+    register_user(user_id, message.from_user.username or "unknown")
+    await message.answer("Здарова. Я Изигиль. Че надо?", reply_markup=get_main_keyboard(user_id))
+
 @dp.message(Command("admin"))
 async def admin_menu(message: Message):
-    print(f"DEBUG: Пришла команда /admin от ID: {message.from_user.id}, ожидаем: {ADMIN_ID}")
-    
     if message.from_user.id != ADMIN_ID:
-        await message.answer("Ты не админ.")
         return
     
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
@@ -233,11 +247,32 @@ async def chat_with_izigil(message: Message):
     user_id = message.from_user.id
     user_text = message.text
     
-    # Игнорируем команду /admin, чтобы она не улетала в нейросеть, если не сработал хендлер выше
     if user_text.startswith("/admin"):
         return
 
+    if user_id == ADMIN_ID:
+        if user_text == "Режим: Изигиль 🤖":
+            conn = sqlite3.connect(DB_NAME)
+            cursor = conn.cursor()
+            cursor.execute("UPDATE users SET persona = 'izigil' WHERE user_id = ?", (user_id,))
+            conn.commit()
+            conn.close()
+            await message.answer("Переключился на Изигиля.", reply_markup=get_main_keyboard(user_id))
+            return
+        elif user_text == "Режим: Айза 👠":
+            conn = sqlite3.connect(DB_NAME)
+            cursor = conn.cursor()
+            cursor.execute("UPDATE users SET persona = 'aiza' WHERE user_id = ?", (user_id,))
+            conn.commit()
+            conn.close()
+            await message.answer("Переключился на Айзу.", reply_markup=get_main_keyboard(user_id))
+            return
+
     log_message(user_id, message.from_user.username or "unknown", user_text, "text")
+
+    user_info = get_user_info(user_id)
+    if user_info and user_info[6] == 1:
+        return # Если забанен, полный игнор
 
     if not check_limit(user_id):
         await message.answer("Бля, ты исчерпал лимит сообщений на сегодня. Купи подписку за 150 звёзд.")
@@ -276,7 +311,6 @@ async def chat_with_izigil(message: Message):
     elif user_text == "Дай совет 💡":
         user_text = "Дай житейский совет."
 
-    user_info = get_user_info(user_id)
     current_persona = user_info[5] if user_info else 'izigil'
     
     if current_persona == 'aiza':
@@ -316,8 +350,11 @@ async def chat_with_izigil(message: Message):
 @dp.message(F.photo)
 async def handle_photo(message: Message):
     user_id = message.from_user.id
-    
     log_message(user_id, message.from_user.username or "unknown", "[Фото]", "photo")
+
+    user_info = get_user_info(user_id)
+    if user_info and user_info[6] == 1:
+        return # Если забанен, игнор
 
     if not check_limit(user_id):
         await message.answer("Бля, лимит исчерпан.")
@@ -330,7 +367,6 @@ async def handle_photo(message: Message):
     
     await message.answer("⚙️ *Смотрю...*", parse_mode="Markdown")
     
-    user_info = get_user_info(user_id)
     current_persona = user_info[5] if user_info else 'izigil'
     system_prompt = PROMPT_AIZA if current_persona == 'aiza' else PROMPT_IZIGIL
 
@@ -419,7 +455,7 @@ async def show_logs(callback: CallbackQuery):
     
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
         nav,
-        [InlineKeyboardButton(text="🔙 Назад", callback_data="admin_list_0")]
+        [InlineKeyboardButton(text="🔙 Назад в админку", callback_data="admin_menu")]
     ])
     
     await callback.message.edit_text(text, reply_markup=keyboard)
@@ -430,7 +466,7 @@ async def show_users_list(callback: CallbackQuery):
     page = int(callback.data.split("_")[2])
     conn = sqlite3.connect(DB_NAME)
     cursor = conn.cursor()
-    cursor.execute("SELECT user_id, username, subscription_until, messages_today, persona FROM users LIMIT 5 OFFSET ?", (page * 5,))
+    cursor.execute("SELECT user_id, username, subscription_until, messages_today, persona, is_banned FROM users LIMIT 5 OFFSET ?", (page * 5,))
     users = cursor.fetchall()
     conn.close()
     
@@ -438,7 +474,8 @@ async def show_users_list(callback: CallbackQuery):
     for u in users:
         sub_str = u[2] if u[2] else "нет"
         persona_str = "Айза" if u[4] == 'aiza' else "Изигиль"
-        btn_text = f"@{u[1]} | {persona_str} | до {sub_str}"
+        ban_str = " [БАН]" if u[5] == 1 else ""
+        btn_text = f"@{u[1]} | {persona_str} | до {sub_str}{ban_str}"
         keyboard.append([InlineKeyboardButton(text=btn_text, callback_data=f"admin_user_{u[0]}")])
         
     nav = []
@@ -446,6 +483,7 @@ async def show_users_list(callback: CallbackQuery):
         nav.append(InlineKeyboardButton(text="⬅️ Назад", callback_data=f"admin_list_{page-1}"))
     nav.append(InlineKeyboardButton(text="Вперед ➡️", callback_data=f"admin_list_{page+1}"))
     keyboard.append(nav)
+    keyboard.append([InlineKeyboardButton(text="🔙 Назад в админку", callback_data="admin_menu")])
     
     await callback.message.edit_text("Список юзеров:", reply_markup=InlineKeyboardMarkup(inline_keyboard=keyboard))
     await callback.answer()
@@ -461,19 +499,50 @@ async def manage_user(callback: CallbackQuery):
     
     sub_str = u[4] if u[4] else "Нет"
     persona_str = "Айза" if u[5] == 'aiza' else "Изигиль"
+    ban_status = "ЗАБАНЕН" if u[6] == 1 else "Активен"
     
-    text = f"👤 Юзер: @{u[1]} (ID: {u[0]})\nПодписка: {sub_str}\nЛимит: {u[2]}/10\nЛичность: {persona_str}"
+    text = f"👤 Юзер: @{u[1]} (ID: {u[0]})\nПодписка: {sub_str}\nЛимит: {u[2]}/10\nЛичность: {persona_str}\nСтатус: {ban_status}"
     
-    keyboard = InlineKeyboardMarkup(inline_keyboard=[
+    buttons = [
         [InlineKeyboardButton(text="➕ Продлить на 30 дней", callback_data=f"admin_add_{target_id}")],
         [InlineKeyboardButton(text="➖ Забрать доступ", callback_data=f"admin_rem_{target_id}")],
         [InlineKeyboardButton(text="🎭 Сменить на Айзу", callback_data=f"admin_pers_aiza_{target_id}")],
         [InlineKeyboardButton(text="🤖 Сменить на Изигиля", callback_data=f"admin_pers_izigil_{target_id}")],
-        [InlineKeyboardButton(text="🔙 Назад", callback_data="admin_list_0")]
-    ])
+    ]
+    
+    if u[6] == 1:
+        buttons.append([InlineKeyboardButton(text="✅ Разбанить", callback_data=f"admin_unban_{target_id}")])
+    else:
+        buttons.append([InlineKeyboardButton(text="⛔ Забанить", callback_data=f"admin_ban_{target_id}")])
+
+    buttons.append([InlineKeyboardButton(text="🔙 Назад", callback_data=f"admin_list_0")])
+    
+    keyboard = InlineKeyboardMarkup(inline_keyboard=buttons)
     
     await callback.message.edit_text(text, reply_markup=keyboard)
     await callback.answer()
+
+@dp.callback_query(F.data.startswith("admin_ban_"))
+async def admin_ban(callback: CallbackQuery):
+    target_id = int(callback.data.split("_")[2])
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute("UPDATE users SET is_banned = 1 WHERE user_id = ?", (target_id,))
+    conn.commit()
+    conn.close()
+    await callback.answer("Забанен!")
+    await manage_user(callback) # Обновляем меню
+
+@dp.callback_query(F.data.startswith("admin_unban_"))
+async def admin_unban(callback: CallbackQuery):
+    target_id = int(callback.data.split("_")[2])
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute("UPDATE users SET is_banned = 0 WHERE user_id = ?", (target_id,))
+    conn.commit()
+    conn.close()
+    await callback.answer("Разбанен!")
+    await manage_user(callback) # Обновляем меню
 
 @dp.callback_query(F.data.startswith("admin_add_"))
 async def admin_add_sub(callback: CallbackQuery):
@@ -495,6 +564,7 @@ async def admin_add_sub(callback: CallbackQuery):
     conn.commit()
     conn.close()
     await callback.answer(f"Выдано до {new_date}")
+    await manage_user(callback)
 
 @dp.callback_query(F.data.startswith("admin_rem_"))
 async def admin_rem_sub(callback: CallbackQuery):
@@ -505,6 +575,7 @@ async def admin_rem_sub(callback: CallbackQuery):
     conn.commit()
     conn.close()
     await callback.answer("Доступ забран")
+    await manage_user(callback)
 
 @dp.callback_query(F.data.startswith("admin_pers_"))
 async def admin_change_persona(callback: CallbackQuery):
@@ -518,12 +589,22 @@ async def admin_change_persona(callback: CallbackQuery):
     conn.commit()
     conn.close()
     await callback.answer(f"Личность изменена на {persona}")
+    await manage_user(callback)
+
+@dp.callback_query(F.data == "admin_menu")
+async def back_to_admin_menu(callback: CallbackQuery):
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="👥 Список юзеров", callback_data="admin_list_0")],
+        [InlineKeyboardButton(text="📜 Последние логи", callback_data="admin_logs_0")]
+    ])
+    await callback.message.edit_text("Здарова, Шеф. Твой пульт:", reply_markup=keyboard)
+    await callback.answer()
 
 # ==========================================
 # ЗАПУСК
 # ==========================================
 async def main():
-    print("Изигиль 3.0 (с базой логов) запущен...")
+    print("Изигиль 3.0 (с баном) запущен...")
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
