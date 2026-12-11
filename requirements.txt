@@ -3,3 +3,4 @@ yt-dlp
 aiogram
 openai
 httpx
+piper-tts
