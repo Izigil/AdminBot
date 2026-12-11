@@ -429,4 +429,4 @@ async def show_users_list(callback: CallbackQuery):
     page = int(callback.data.split("_")[2])
     conn = sqlite3.connect(DB_NAME)
     cursor = conn.cursor()
-    cursor.execute("SELECT user_id, username, subscription_until, messages_today, persona FROM users LIMIT 5 OFFSET ?", (page * 5
+    cursor.execute("SELECT user_id, username, subscription_until, messages_today, persona FROM users LIMIT 5 OFFSET ?", (page * 5,))
