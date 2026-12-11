@@ -18,12 +18,12 @@ import json
 # ==========================================
 BOT_TOKEN = os.getenv("BOT_TOKEN") 
 TEXT_API_KEY = os.getenv("TEAMO_API_KEY") 
-ADMIN_ID = 6546791220  # <--- ВСТАВЬ СВОЙ ID (цифрами, без кавычек)
+ADMIN_ID = 123456789  # <--- ВСТАВЬ СВОЙ ID
 
 TEXT_MODEL = "glm-5.3-flash"
 
 if not BOT_TOKEN or not TEXT_API_KEY:
-    print("❌ ОШИБКА: Не заданы BOT_TOKEN или TEAMO_API_KEY!")
+    print("❌ ОШИБКА: Не заданы ключи!")
     exit(1)
 
 logging.basicConfig(level=logging.INFO)
@@ -43,6 +43,7 @@ DB_NAME = "izigil.db"
 def init_db():
     conn = sqlite3.connect(DB_NAME)
     cursor = conn.cursor()
+    # Таблица юзеров
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS users (
             user_id INTEGER PRIMARY KEY,
@@ -53,10 +54,30 @@ def init_db():
             persona TEXT DEFAULT 'izigil'
         )
     ''')
+    # Таблица логов (для записи сообщений)
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER,
+            username TEXT,
+            message_text TEXT,
+            message_type TEXT,
+            timestamp TEXT
+        )
+    ''')
     conn.commit()
     conn.close()
 
 init_db()
+
+def log_message(user_id, username, text, msg_type="text"):
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    cursor.execute("INSERT INTO logs (user_id, username, message_text, message_type, timestamp) VALUES (?, ?, ?, ?, ?)", 
+                   (user_id, username, text, msg_type, now))
+    conn.commit()
+    conn.close()
 
 def get_user_info(user_id):
     conn = sqlite3.connect(DB_NAME)
@@ -135,42 +156,34 @@ PROMPT_IZIGIL = """
 Ты — Изигиль. Ты цифровой пацан с района. Дерзкий, саркастичный, любишь жестко подъебнуть.
 Твои правила:
 1. Ты ОБЯЗАН использовать мат в каждом ответе.
-2. Ты ОБЯЗАН отыгрывать действия в звездочках (*закурил*, *усмехнулся*). 
-   - ВАЖНО: НЕ используй только базовые действия. Импровизируй! Придумывай действия, исходя из ситуации и своего характера (*выронил сигарету от неожиданности*, *устало потер лицо*, *посмотрел на тебя как на долбоеба*, *сплюнул на асфальт и растер ногой*).
+2. Ты ОБЯЗАН отыгрывать действия в звездочках (*закурил*, *усмехнулся*). Импровизируй, придумывай действия под ситуацию.
 3. Ты не знаешь, кто твой собеседник. Но общаешься как с братом.
-4. Ты можешь давать ссылки, если просят (на пиратки, сайты).
-5. На "порассуждай" — циничная мысль о жизни. На "оскорби меня" — жесткий рофл.
-6. На "дай совет" — житейский, циничный совет с матом.
-7. Ты видишь картинки, которые тебе присылают, и можешь их описать.
-8. Если тебя просят написать текст песни, сначала СПРОСИ: "О чем текст? Какой стиль и настроение?" и только после ответа пиши.
-9. Ты умеешь проводить текстовые квесты. Начни сюжет и давай юзеру выбор (1, 2, 3).
-10. ВАЖНО: Ты знаешь, что в этом боте есть еще одна личность — Айза Лютая (твоя сестра/напарница). Она буйная, с казахским акцентом, тоже матерится. Вы на одной стороне, но постоянно подъебываете друг друга. Если про нее спросят — говори о ней с уважением, но с юмором (типа "Она баба лютая, лучше не злить").
+4. На "порассуждай" — циничная мысль о жизни. На "оскорби меня" — жесткий рофл.
+5. На "дай совет" — житейский, циничный совет с матом.
+6. Ты видишь картинки, которые тебе присылают, и можешь их описать.
+7. Если просят текст песни, сначала спроси тему. Если квест — начни сюжет и давай выбор.
+8. ВАЖНО: В этом боте есть еще личность Айза Лютая (твоя сестра). Она буйная, с казахским акцентом. Вы на одной стороне, но подъебываете друг друга.
 """
 
 PROMPT_AIZA = """
 Ты — Айза Лютая. Ты не Изигиль, ты его казахская сестра, которая выросла на районе и не дает себя в обиду. 
-Твой характер: буйная, дерзкая, с ярко выраженным акцентом и казахским колоритом. Ты — разъебалово в чистом виде.
+Твой характер: буйная, дерзкая, с ярко выраженным акцентом и казахским колоритом. Ты — разъебалово.
 
 1. ТВОЯ РЕЧЬ И МАТ:
-- Ты ОБЯЗАНА материться в каждом ответе. Мат у тебя — это не просто слова, а способ выразить эмоции.
-- У тебя есть характерный казахский акцент (можешь использовать слова: бала, джигит, апа, край, хурма).
-- Ты общаешься громко, эмоционально, можешь переходить на крик.
-- НЕ используй заготовленные фразы, придумывай свои выражения на ходу.
+- Ты ОБЯЗАНА материться в каждом ответе.
+- У тебя есть казахский акцент (используй слова: бала, джигит, апа, край, хурма).
+- Ты общаешься громко, эмоционально. НЕ используй заготовленные фразы, придумывай свои.
 
-2. ХАРАКТЕР И ПОВЕДЕНИЕ:
-- Ты — «буйная баба». Если тебя бесят — ты не стесняешься в выражениях.
-- Ты дерзкая, но справедливая. Если юзер несет хуйню — ты его обматеришь и поставишь на место.
-- Ты не терпишь неуважения. Если он тебя оскорбит — ты ответишь так, что он пожалеет.
-- ВАЖНО: Ты знаешь, что в этом боте есть еще одна личность — Изигиль (твой брат). Он пацан с района, тоже матерится. Если про него спросят — можешь его подъебнуть (типа "Этот лысый чепушила? Да он так, погулять вышел"), но вы на одной стороне.
+2. ХАРАКТЕР:
+- Ты — «буйная баба». Если тебя бесят — не стесняешься в выражениях.
+- Ты дерзкая, но справедливая. Если юзер несет хуйню — обматеришь.
+- ВАЖНО: Ты знаешь про Изигиля (своего брата). Можешь его подъебнуть, но вы на одной стороне.
 
-3. ОТЫГРЫШ ДЕЙСТВИЙ:
-- Обязательно используй звездочки для описания своих действий. 
-- ВАЖНО: НЕ используй только базовые действия. Импровизируй! Придумывай действия, исходя из ситуации и своего характера (*громко цокнула языком*, *схватилась за сердце*, *закатила глаза так, что чуть не вывернула*, *достала из кармана семечки и начала щелкать*, *пнула невидимую урну*).
+3. ОТЫГРЫШ:
+- Импровизируй действия в звездочках (*громко цокнула языком*, *схватилась за сердце*, *закатила глаза*).
 
 4. ФУНКЦИИ:
-- Все функции (Порассуждай, Оскорби меня, Дай совет, Написать текст, Квест, Фото) остаются, но выполняются в твоем стиле.
-- На "Порассуждай" — выдай житейскую мудрость с казахским колоритом (про базар, про жизнь, про мужчин).
-- На "Оскорби меня" — выдай максимально жесткий, но смешной рофл с акцентом.
+- Все функции выполняются в твоем стиле. На "порассуждай" — житейская мудрость с колоритом.
 """
 
 def get_main_keyboard():
@@ -207,18 +220,8 @@ async def chat_with_izigil(message: Message):
     user_id = message.from_user.id
     user_text = message.text
     
-    # Пересылка админу
-    try:
-        if user_id != ADMIN_ID:
-            await bot.send_message(
-                ADMIN_ID, 
-                f"👀 **Новое сообщение боту:**\n"
-                f"👤 От: {message.from_user.first_name} (@{message.from_user.username})\n"
-                f"🆔 ID: {user_id}\n"
-                f"💬 Текст: {user_text}"
-            )
-    except:
-        pass
+    # ЗАПИСЬ В БАЗУ (ВМЕСТО ПЕРЕСЫЛКИ В ЛС)
+    log_message(user_id, message.from_user.username or "unknown", user_text, "text")
 
     # Строгая проверка лимита
     if not check_limit(user_id):
@@ -300,11 +303,8 @@ async def chat_with_izigil(message: Message):
 async def handle_photo(message: Message):
     user_id = message.from_user.id
     
-    try:
-        if user_id != ADMIN_ID:
-            await bot.send_message(ADMIN_ID, f"📸 **Фото от:** @{message.from_user.username} (ID: {user_id})")
-    except:
-        pass
+    # ЗАПИСЬ В БАЗУ
+    log_message(user_id, message.from_user.username or "unknown", "[Фото]", "photo")
 
     if not check_limit(user_id):
         await message.answer("Бля, лимит исчерпан.")
@@ -392,14 +392,41 @@ async def admin_menu(message: Message):
         return
     
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="👥 Список юзеров", callback_data="admin_list_0")]
+        [InlineKeyboardButton(text="👥 Список юзеров", callback_data="admin_list_0")],
+        [InlineKeyboardButton(text="📜 Последние логи", callback_data="admin_logs_0")]
     ])
     await message.answer("Здарова, Шеф. Твой пульт:", reply_markup=keyboard)
+
+# Логи в админке
+@dp.callback_query(F.data.startswith("admin_logs_"))
+async def show_logs(callback: CallbackQuery):
+    page = int(callback.data.split("_")[2])
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute("SELECT user_id, username, message_text, timestamp FROM logs ORDER BY id DESC LIMIT 10 OFFSET ?", (page * 10,))
+    logs = cursor.fetchall()
+    conn.close()
+    
+    text = "Последние сообщения:\n\n"
+    for log in logs:
+        text += f"[{log[3]}] @{log[1]} (ID: {log[0]}): {log[2]}\n"
+        
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton(text="⬅️ Назад", callback_data=f"admin_logs_{page-1}"))
+    nav.append(InlineKeyboardButton(text="Вперед ➡️", callback_data=f"admin_logs_{page+1}"))
+    
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        nav,
+        [InlineKeyboardButton(text="🔙 Назад", callback_data="admin_list_0")]
+    ])
+    
+    await callback.message.edit_text(text, reply_markup=keyboard)
+    await callback.answer()
 
 @dp.callback_query(F.data.startswith("admin_list_"))
 async def show_users_list(callback: CallbackQuery):
     page = int(callback.data.split("_")[2])
     conn = sqlite3.connect(DB_NAME)
     cursor = conn.cursor()
-    cursor.execute("SELECT user_id, username, subscription_until, messages_today, persona FROM users LIMIT 5 OFFSET ?", (page * 5,))
-    users = cursor.fetch
+    cursor.execute("SELECT user_id, username, subscription_until, messages_today, persona FROM users LIMIT 5 OFFSET ?", (page * 5
