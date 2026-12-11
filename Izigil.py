@@ -430,3 +430,21 @@ async def show_users_list(callback: CallbackQuery):
     conn = sqlite3.connect(DB_NAME)
     cursor = conn.cursor()
     cursor.execute("SELECT user_id, username, subscription_until, messages_today, persona FROM users LIMIT 5 OFFSET ?", (page * 5,))
+    users = cursor.fetchall()
+    conn.close()
+    
+    keyboard = []
+    for u in users:
+        sub_str = u[2] if u[2] else "нет"
+        persona_str = "Айза" if u[4] == 'aiza' else "Изигиль"
+        btn_text = f"@{u[1]} | {persona_str} | до {sub_str}"
+        keyboard.append([InlineKeyboardButton(text=btn_text, callback_data=f"admin_user_{u[0]}")])
+        
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton(text="⬅️ Назад", callback_data=f"admin_list_{page-1}"))
+    nav.append(InlineKeyboardButton(text="Вперед ➡️", callback_data=f"admin_list_{page+1}"))
+    keyboard.append(nav)
+    
+    await callback.message.edit_text("Список юзеров:", reply_markup=InlineKeyboardMarkup(inline_keyboard=keyboard))
+    await callback.answer()
